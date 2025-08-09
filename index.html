@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Simulador Evolutivo - Cells</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@0,100..900;1,100..900&family=Poppins:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,100;1,200;1,300;1,400;1,500;1,600;1,700;1,800;1,900&display=swap" rel="stylesheet">
+
+
+  <style>
+    :root{
+      --node-w: 140px;
+      --node-h: 42px;
+    }
+    body {
+      font-family: 'Poppins', sans-serif;
+      color: #252525;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: row;
+      height: 100vh;
+      overflow: hidden;
+    }
+    #sidebar {
+      width: 320px;
+      border-right: 1px solid #ffffff;
+      padding: 1rem;
+      background: #1d1d1d;
+      color: #f0f6ff;
+      overflow-y: auto;
+    }
+    #main { 
+      position: relative;
+      flex: 1;
+      background: radial-gradient(1200px 800px at 20% 20%, #f0f6ff, #d3d3d3 40%, #c5c5c5 60%, #cecece 100%);
+      overflow: hidden;
+      user-select: none;
+    }
+    button{
+      border-radius: 50px;
+    }
+    /* Nodos (divs) */
+    .nodo {
+      position: absolute;
+      display: grid;
+      place-items: center;
+      width: var(--node-w);
+      height: var(--node-h);
+      padding: .2rem .45rem;
+      border: 1px solid #98a2b3;
+      border-radius: 10px;
+      background: #000000;
+      color: #ffffff;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgba(0,0,0,.08);
+      transition: transform .12s ease, box-shadow .12s ease, opacity .2s ease;
+      z-index: 1;
+    }
+    .nodo:hover{
+      transform: scale(1.08);
+      background: #ffffff;
+      color: #000000;
+      box-shadow: 0 6px 14px rgba(0,0,0,.18);
+    }
+    .nodo.locked{
+      opacity: .90;
+      background: #7a7a7a;
+      color: #ffffff;
+      cursor: not-allowed;
+    }
+    .nodo .nombre{ font-size: .85rem; text-align:center; line-height:1.1; }
+
+    /* Canvas de conexiones va al fondo */
+    canvas { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+
+    /* Burbuja flotante "+X" al hacer click */
+    .float{ position:absolute; font-weight:700; opacity:0; animation: rise 1s ease forwards; }
+    @keyframes rise{ 0%{ transform: translateY(0); opacity:1;} 100%{ transform: translateY(-26px); opacity:0; } }
+
+    /* Lista lateral */
+    #lista-nodos li{ margin:.35rem 0; display:flex; gap:.5rem; align-items:center; justify-content:space-between; }
+    #lista-nodos button{ padding:.25rem .5rem; }
+  </style>
+</head>
+<body>
+  <div id="sidebar">
+    <h2>Entropía: <span id="entropia">0</span></h2>
+    <button onclick="ganarEntropiaManual()">+ Click</button>
+    <button onclick="resetearProgreso()" style="margin-left:.5rem">Reset</button>
+    <p style="margin:.5rem 0 1rem;">Tip: también puedes hacer click en el área del árbol para ganar entropía.</p>
+    <h3>Nodos Evolutivos</h3>
+    <ul id="lista-nodos"></ul>
+  </div>
+
+  <div id="main" onclick="ganarEntropiaDesdeCanvas(event)">
+    <canvas id="canvas-conexiones"></canvas>
+    <div id="fx"></div>
+  </div>
+
+  <script>
+    // ─────────────────────────────────────────────────────────────────────────────
+    // Estado base
+    // ─────────────────────────────────────────────────────────────────────────────
+    let entropia = 0;
+
+    // Catálogo simplificado de nodos y relaciones (costos/producción estimados)
+    // Posicionamos manualmente (x,y) para formar el árbol: más básico abajo.
+    const SCALE = 1.25; // separa más los nodos en el canvas
+
+    const nodos = [
+      // Base
+      { id:'sopa', nombre:'Sopa Primordial', costo: 0,   produccion:0.15, desbloqueado:true,  cantidad:0, x:470, y:540, predecesores:[] },
+      { id:'volcan', nombre:'Volcán', costo: 40, produccion:0.2, desbloqueado:false, cantidad:0, x:300, y:520, predecesores:['sopa'] },
+      { id:'capa_ozono', nombre:'Capa de Ozono', costo: 60, produccion:0.2, desbloqueado:false, cantidad:0, x:650, y:520, predecesores:['sopa'] },
+
+      // Ramas iniciales
+      { id:'nucleotidos', nombre:'Nucleótidos', costo: 80, produccion:0.3, desbloqueado:false, cantidad:0, x:470, y:480, predecesores:['sopa'] },
+      { id:'arn', nombre:'ARN', costo: 140, produccion:0.5, desbloqueado:false, cantidad:0, x:380, y:430, predecesores:['nucleotidos'] },
+      { id:'adn', nombre:'ADN', costo: 160, produccion:1, desbloqueado:false, cantidad:0, x:560, y:430, predecesores:['nucleotidos'] },
+
+      { id:'aminoacidos', nombre:'Aminoácidos', costo: 120, produccion:1.2, desbloqueado:false, cantidad:0, x:770, y:460, predecesores:['sopa'] },
+      { id:'proteina', nombre:'Proteína', costo: 220, produccion:2.0, desbloqueado:false, cantidad:0, x:850, y:415, predecesores:['aminoacidos'] },
+
+      // Procariota y derivados
+      { id:'celula_procariota', nombre:'Célula Procariota', costo: 300, produccion:3, desbloqueado:false, cantidad:0, x:470, y:380, predecesores:['adn'] },
+      { id:'bacteria', nombre:'Bacteria', costo: 360, produccion:3.5, desbloqueado:false, cantidad:0, x:650, y:350, predecesores:['celula_procariota'] },
+      { id:'membrana', nombre:'Membrana Plasmática', costo: 320, produccion:0.6, desbloqueado:false, cantidad:0, x:305, y:355, predecesores:['celula_procariota'] },
+      { id:'enzimas', nombre:'Enzimas', costo: 330, produccion:0.8, desbloqueado:false, cantidad:0, x:235, y:410, predecesores:['celula_procariota'] },
+
+      // Eucariota y organelos
+      { id:'celula_eucariota', nombre:'Célula Eucariota', costo: 520, produccion:6, desbloqueado:false, cantidad:0, x:470, y:320, predecesores:['celula_procariota'] },
+      { id:'nucleo', nombre:'Núcleo', costo: 600, produccion:1.5, desbloqueado:false, cantidad:0, x:390, y:275, predecesores:['celula_eucariota'] },
+      { id:'mitocondria', nombre:'Mitocondria', costo: 640, produccion:2.2, desbloqueado:false, cantidad:0, x:550, y:275, predecesores:['celula_eucariota'] },
+      { id:'citoplasma', nombre:'Citoplasma', costo: 560, produccion:1.1, desbloqueado:false, cantidad:0, x:305, y:300, predecesores:['celula_eucariota'] },
+      { id:'mitosis', nombre:'Mitosis', costo: 700, produccion:2.8, desbloqueado:false, cantidad:0, x:635, y:300, predecesores:['celula_eucariota'] },
+
+      // Reproducción / alimentación
+      { id:'reproduccion_asexual', nombre:'Reproducción Asexual', costo: 760, produccion:3.2, desbloqueado:false, cantidad:0, x:730, y:260, predecesores:['celula_eucariota'] },
+      { id:'alimentacion_filtracion', nombre:'Alimentación por Filtración', costo: 820, produccion:3.8, desbloqueado:false, cantidad:0, x:270, y:250, predecesores:['celula_eucariota'] },
+
+      // Multicelulares simples
+      { id:'esponja', nombre:'Esponja', costo: 1000, produccion:6.5, desbloqueado:false, cantidad:0, x:380, y:210, predecesores:['alimentacion_filtracion'] },
+      { id:'tejido', nombre:'Tejido', costo: 1100, produccion:7.2, desbloqueado:false, cantidad:0, x:300, y:175, predecesores:['esponja'] },
+      { id:'musculos', nombre:'Músculos', costo: 1200, produccion:8.0, desbloqueado:false, cantidad:0, x:360, y:140, predecesores:['tejido'] },
+      { id:'medusa', nombre:'Medusa', costo: 1400, produccion:10, desbloqueado:false, cantidad:0, x:470, y:170, predecesores:['esponja'] },
+      { id:'natacion', nombre:'Natación', costo: 1550, produccion:11, desbloqueado:false, cantidad:0, x:520, y:130, predecesores:['medusa'] },
+
+      // Gusano plano y otros
+      { id:'gusano_plano', nombre:'Gusano plano', costo: 1700, produccion:12, desbloqueado:false, cantidad:0, x:470, y:110, predecesores:['medusa'] },
+
+      // Sistema nervioso / sexual (simplificado)
+      { id:'sistema_nervioso', nombre:'Sistema nervioso', costo: 1900, produccion:13, desbloqueado:false, cantidad:0, x:250, y:110, predecesores:['musculos'] },
+      { id:'reproduccion_sexual', nombre:'Reproducción Sexual', costo: 2000, produccion:14, desbloqueado:false, cantidad:0, x:700, y:200, predecesores:['reproduccion_asexual'] },
+    ];
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // Guardado simple en localStorage
+    // ─────────────────────────────────────────────────────────────────────────────
+    function guardarProgreso(){
+      const estado = { entropia, nodos: nodos.map(n => ({ id:n.id, cantidad:n.cantidad, desbloqueado:n.desbloqueado, costo:n.costo })) };
+      localStorage.setItem('simulador_cells_guardado', JSON.stringify(estado));
+    }
+    function cargarProgreso(){
+      const raw = localStorage.getItem('simulador_cells_guardado');
+      if(!raw) return;
+      const st = JSON.parse(raw);
+      entropia = st.entropia || 0;
+      st.nodos?.forEach(s => {
+        const n = getNodo(s.id); if(!n) return;
+        n.cantidad = s.cantidad; n.desbloqueado = s.desbloqueado; n.costo = s.costo;
+      });
+    }
+    function resetearProgreso(){ localStorage.removeItem('simulador_cells_guardado'); location.reload(); }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // UI: lista lateral
+    // ─────────────────────────────────────────────────────────────────────────────
+    function renderLista(){
+      const lista = document.getElementById('lista-nodos');
+      lista.innerHTML = '';
+      for(const nodo of nodos){
+        const li = document.createElement('li');
+        li.innerHTML = `<span>${nodo.nombre} (x${nodo.cantidad}) - ${nodo.produccion}/s</span>`;
+        const btn = document.createElement('button');
+        btn.textContent = nodo.desbloqueado ? `Mejorar (${nodo.costo})` : `Desbloquear (${nodo.costo})`;
+        btn.disabled = entropia < nodo.costo || !nodo.predecesores.every(id => getNodo(id).desbloqueado);
+        btn.onclick = () => mejorarNodo(nodo.id);
+        li.appendChild(btn);
+        lista.appendChild(li);
+      }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // Vista en árbol: nodos + conexiones + hover
+    // ─────────────────────────────────────────────────────────────────────────────
+    function renderArbol(){
+      const main = document.getElementById('main');
+      // Crear divs de nodos
+      for(const nodo of nodos){
+        const div = document.createElement('div');
+        div.className = 'nodo' + (nodo.desbloqueado ? '' : ' locked');
+        div.style.left = (nodo.x * SCALE) + 'px';
+        div.style.top  = (nodo.y * SCALE) + 'px';
+        div.innerHTML = `<div class="nombre">${nodo.nombre}<br>x${nodo.cantidad}</div>`;
+        // Click en el nodo: solo mejora (no desbloquea desde el árbol si está bloqueado)
+        div.addEventListener('click', (ev)=>{
+          ev.stopPropagation(); // evita que el click también dispare ganar entropía del canvas
+          if (nodo.desbloqueado && entropia >= nodo.costo && nodo.predecesores.every(id => getNodo(id).desbloqueado)){
+            mejorarNodo(nodo.id);
+          }
+        });
+        main.appendChild(div);
+      }
+      dibujarConexiones();
+    }
+
+    function dibujarConexiones(){
+      const canvas = document.getElementById('canvas-conexiones');
+      const ctx = canvas.getContext('2d');
+      const main = document.getElementById('main');
+      canvas.width = main.clientWidth; canvas.height = main.clientHeight;
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.strokeStyle = '#252525'; ctx.lineWidth = 2;
+
+      for(const nodo of nodos){
+        for(const predId of nodo.predecesores){
+          const from = getNodo(predId), to = nodo;
+          ctx.beginPath();
+          const halfW = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--node-w'))/2;
+          const halfH = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--node-h'))/2;
+          ctx.moveTo(from.x * SCALE + halfW, from.y * SCALE + halfH);
+          ctx.lineTo(to.x   * SCALE + halfW, to.y   * SCALE + halfH);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // Lógica de juego
+    // ─────────────────────────────────────────────────────────────────────────────
+    function mejorarNodo(id){
+      const n = getNodo(id);
+      if (entropia < n.costo) return;
+      entropia -= n.costo;
+      n.cantidad++;
+      n.desbloqueado = true;
+      n.costo = Math.floor(n.costo * 1.5);
+      renderTodo();
+      guardarProgreso();
+    }
+    function getNodo(id){ return nodos.find(n=>n.id===id); }
+
+    function ganarEntropiaManual(){
+      const bonus = 1 + nodos.reduce((s, n) => s + n.cantidad, 0);
+      entropia += bonus;
+      renderTodo(); guardarProgreso();
+    }
+
+    function ganarEntropiaDesdeCanvas(ev){
+      // Permite ganancia de entropía haciendo click en el fondo del árbol
+      const bonus = 1 + nodos.reduce((s, n) => s + n.cantidad, 0);
+      entropia += bonus;
+      spawnFloat(`+${bonus}`, ev.clientX, ev.clientY);
+      // Actualiza solo la cifra de entropía para no destruir la animación
+      document.getElementById('entropia').textContent = Math.floor(entropia);
+      guardarProgreso();
+    }
+
+    function generarEntropiaPasiva(){
+      entropia += nodos.reduce((s, n) => n.desbloqueado ? s + n.produccion * n.cantidad : s, 0);
+      renderTodo(); guardarProgreso();
+    }
+
+    function renderTodo(){
+      document.getElementById('entropia').textContent = Math.floor(entropia);
+      document.getElementById('main').innerHTML = '<canvas id="canvas-conexiones"></canvas><div id="fx"></div>';
+      renderLista();
+      renderArbol();
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // Utilidades UI
+    // ─────────────────────────────────────────────────────────────────────────────
+    function spawnFloat(texto, clientX, clientY){
+      const fx = document.getElementById('fx');
+      const main = document.getElementById('main');
+      const r = main.getBoundingClientRect();
+      const el = document.createElement('div');
+      el.className = 'float';
+      el.textContent = texto;
+      el.style.left = (clientX - r.left) + 'px';
+      el.style.top  = (clientY - r.top)  + 'px';
+      el.style.color = '#155eef';
+      fx.appendChild(el);
+      setTimeout(()=> el.remove(), 1000);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────────
+    // Inicio
+    // ─────────────────────────────────────────────────────────────────────────────
+    cargarProgreso();
+    setInterval(generarEntropiaPasiva, 1000);
+    renderTodo();
+  </script>
+</body>
+</html>
